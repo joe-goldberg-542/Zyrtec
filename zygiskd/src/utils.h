@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <sys/types.h>
 
-#include <android/log.h>
+#ifndef NDEBUG
+  #include <android/log.h>
+#endif
 
 #include "constants.h"
 #include "root_impl/common.h"
@@ -18,21 +20,27 @@
   #define LP_SELECT(a, b) a
 #endif
 
-#ifndef LOG_TAG
-  #define LOG_TAG "zygiskd" LP_SELECT("32", "64")
+#ifndef NDEBUG
+  #ifndef LOG_TAG
+    #define LOG_TAG "zygiskd" LP_SELECT("32", "64")
+  #endif
+
+  #define LOGI(...)                                              \
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__); \
+    printf(__VA_ARGS__)
+
+  #define LOGW(...)                                                \
+    __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__);   \
+    printf(__VA_ARGS__)
+
+  #define LOGE(...)                                                \
+    __android_log_print(ANDROID_LOG_ERROR , LOG_TAG, __VA_ARGS__); \
+    printf(__VA_ARGS__)
+#else
+  #define LOGI(...) ((void)0)
+  #define LOGW(...) ((void)0)
+  #define LOGE(...) ((void)0)
 #endif
-
-#define LOGI(...)                                              \
-  __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__); \
-  printf(__VA_ARGS__)
-
-#define LOGW(...)                                                \
-  __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__);   \
-  printf(__VA_ARGS__)
-
-#define LOGE(...)                                                \
-  __android_log_print(ANDROID_LOG_ERROR , LOG_TAG, __VA_ARGS__); \
-  printf(__VA_ARGS__)
 
 #define ASSURE_SIZE_WRITE(area_name, subarea_name, sent_size, expected_size, return_type)                        \
   if (sent_size != (ssize_t)(expected_size)) {                                                                   \

@@ -9,14 +9,19 @@ OBJ_DIR = $(OBJ_ROOT)/$(ARCH)
 ZKSU_VERSION ?= $(VER_NAME)
 
 ifeq ($(BUILD_TYPE),release)
-	TYPE_CFLAGS = -O3 -ffast-math -flto -funroll-loops -fomit-frame-pointer -fstack-protector-strong
-	TYPE_LDFLAGS = -Wl,--strip-all -flto
+	TYPE_CFLAGS = -O3 -ffast-math -flto -DNDEBUG -fvisibility=hidden \
+				  -fno-unwind-tables -fno-asynchronous-unwind-tables \
+				  -funroll-loops -fomit-frame-pointer -fstack-protector-strong
+	TYPE_LDFLAGS = -Wl,--strip-all -Wl,--exclude-libs,ALL -Wl,--gc-sections -flto
+	LOG_LIB =
 else
 	TYPE_CFLAGS = -g -O0 -DDEBUG
 	TYPE_LDFLAGS =
+	LOG_LIB = -llog
 endif
 
 ZYGISKD_CFLAGS = -D_GNU_SOURCE -std=c99 -Wpedantic -Wall -Wextra -Werror  \
+			 	 -fdata-sections -ffunction-sections                      \
 			 	 -Wformat -Wuninitialized -Wshadow -Wno-zero-length-array \
 			 	 -Wno-fixed-enum-extension -Wno-unknown-warning-option    \
 				 -Wno-c23-extensions -Wconversion                         \
@@ -54,4 +59,4 @@ $(OBJ_DIR)/%.o: src/%.c
 
 $(BIN): $(OBJS)
 	@mkdir -p $(dir $@)
-	$(CC_ARCH) $(TYPE_LDFLAGS) $(OBJS) -llog -o $@
+	$(CC_ARCH) $(TYPE_LDFLAGS) $(OBJS) $(LOG_LIB) -o $@

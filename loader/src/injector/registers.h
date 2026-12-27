@@ -17,15 +17,18 @@
 #include <stddef.h>
 
 #ifdef __aarch64__
-  /* INFO: In ARM64, we clear the following registers:
-             NEON: q0, q1, ..., q7 
-             GPR : x6, x7, x11, x12, x13, x14
+  /* INFO: In ARM64, we clear the following registers (never touching x18/platform reg):
+             NEON: v0..v7, v16..v31 (v8..v15 lower 64 bits are callee-saved)
+             GPR : x6..x17
   */
   __attribute__((always_inline))
   static inline void registers_clear(void) {
     __asm__ volatile(
       "mov x6, xzr\n"
       "mov x7, xzr\n"
+      "mov x8, xzr\n"
+      "mov x9, xzr\n"
+      "mov x10, xzr\n"
       "mov x11, xzr\n"
       "mov x12, xzr\n"
       "mov x13, xzr\n"
@@ -41,13 +44,83 @@
       "movi v5.16b, #0\n"
       "movi v6.16b, #0\n"
       "movi v7.16b, #0\n"
-      : : : "x6","x7","x11","x12","x13","x14","x15","x16","x17",
-            "v0","v1","v2","v3","v4","v5","v6","v7"
+      "movi v16.16b, #0\n"
+      "movi v17.16b, #0\n"
+      "movi v18.16b, #0\n"
+      "movi v19.16b, #0\n"
+      "movi v20.16b, #0\n"
+      "movi v21.16b, #0\n"
+      "movi v22.16b, #0\n"
+      "movi v23.16b, #0\n"
+      "movi v24.16b, #0\n"
+      "movi v25.16b, #0\n"
+      "movi v26.16b, #0\n"
+      "movi v27.16b, #0\n"
+      "movi v28.16b, #0\n"
+      "movi v29.16b, #0\n"
+      "movi v30.16b, #0\n"
+      "movi v31.16b, #0\n"
+      : : : "x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17",
+            "v0","v1","v2","v3","v4","v5","v6","v7",
+            "v16","v17","v18","v19","v20","v21","v22","v23",
+            "v24","v25","v26","v27","v28","v29","v30","v31"
+    );
+  }
+
+  /* INFO: Preserves x0, x1 so munmap(addr, len) tail call arguments stay valid. */
+  __attribute__((always_inline))
+  static inline void registers_clear_preserve_args(void) {
+    __asm__ volatile(
+      "mov x2, xzr\n"
+      "mov x3, xzr\n"
+      "mov x4, xzr\n"
+      "mov x5, xzr\n"
+      "mov x6, xzr\n"
+      "mov x7, xzr\n"
+      "mov x8, xzr\n"
+      "mov x9, xzr\n"
+      "mov x10, xzr\n"
+      "mov x11, xzr\n"
+      "mov x12, xzr\n"
+      "mov x13, xzr\n"
+      "mov x14, xzr\n"
+      "mov x15, xzr\n"
+      "mov x16, xzr\n"
+      "mov x17, xzr\n"
+      "movi v0.16b, #0\n"
+      "movi v1.16b, #0\n"
+      "movi v2.16b, #0\n"
+      "movi v3.16b, #0\n"
+      "movi v4.16b, #0\n"
+      "movi v5.16b, #0\n"
+      "movi v6.16b, #0\n"
+      "movi v7.16b, #0\n"
+      "movi v16.16b, #0\n"
+      "movi v17.16b, #0\n"
+      "movi v18.16b, #0\n"
+      "movi v19.16b, #0\n"
+      "movi v20.16b, #0\n"
+      "movi v21.16b, #0\n"
+      "movi v22.16b, #0\n"
+      "movi v23.16b, #0\n"
+      "movi v24.16b, #0\n"
+      "movi v25.16b, #0\n"
+      "movi v26.16b, #0\n"
+      "movi v27.16b, #0\n"
+      "movi v28.16b, #0\n"
+      "movi v29.16b, #0\n"
+      "movi v30.16b, #0\n"
+      "movi v31.16b, #0\n"
+      : : : "x2","x3","x4","x5","x6","x7","x8","x9","x10",
+            "x11","x12","x13","x14","x15","x16","x17",
+            "v0","v1","v2","v3","v4","v5","v6","v7",
+            "v16","v17","v18","v19","v20","v21","v22","v23",
+            "v24","v25","v26","v27","v28","v29","v30","v31"
     );
   }
 #elif defined(__arm__)
   /* INFO: In ARM32, we clear the following registers:
-             NEON: q0, q1, q2, q3
+             NEON: q0, q1, q2, q3, q8..q15
              GPR : r0, r1, r2, r3, r12 (ip)
   */
   __attribute__((always_inline))
@@ -71,6 +144,31 @@
       "veor q14, q14, q14\n"
       "veor q15, q15, q15\n"
       : : : "r0","r1","r2","r3","ip",
+            "q0","q1","q2","q3","q8","q9","q10","q11",
+            "q12","q13","q14","q15"
+    );
+  }
+
+  /* INFO: Preserves r0, r1 so munmap(addr, len) tail call arguments stay valid. */
+  __attribute__((always_inline))
+  static inline void registers_clear_preserve_args(void) {
+    __asm__ volatile(
+      "mov r2, #0\n"
+      "mov r3, #0\n"
+      "mov ip, #0\n"
+      "veor q0, q0, q0\n"
+      "veor q1, q1, q1\n"
+      "veor q2, q2, q2\n"
+      "veor q3, q3, q3\n"
+      "veor q8, q8, q8\n"
+      "veor q9, q9, q9\n"
+      "veor q10, q10, q10\n"
+      "veor q11, q11, q11\n"
+      "veor q12, q12, q12\n"
+      "veor q13, q13, q13\n"
+      "veor q14, q14, q14\n"
+      "veor q15, q15, q15\n"
+      : : : "r2","r3","ip",
             "q0","q1","q2","q3","q8","q9","q10","q11",
             "q12","q13","q14","q15"
     );
@@ -113,6 +211,39 @@
             "xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"
     );
   }
+
+  /* INFO: Preserves rdi, rsi so munmap(addr, len) tail call arguments stay valid. */
+  __attribute__((always_inline))
+  static inline void registers_clear_preserve_args(void) {
+    __asm__ volatile(
+      "xor %%rax, %%rax\n"
+      "xor %%rcx, %%rcx\n"
+      "xor %%rdx, %%rdx\n"
+      "xor %%r8, %%r8\n"
+      "xor %%r9, %%r9\n"
+      "xor %%r10, %%r10\n"
+      "xor %%r11, %%r11\n"
+      "xorps %%xmm0, %%xmm0\n"
+      "xorps %%xmm1, %%xmm1\n"
+      "xorps %%xmm2, %%xmm2\n"
+      "xorps %%xmm3, %%xmm3\n"
+      "xorps %%xmm4, %%xmm4\n"
+      "xorps %%xmm5, %%xmm5\n"
+      "xorps %%xmm6, %%xmm6\n"
+      "xorps %%xmm7, %%xmm7\n"
+      "xorps %%xmm8, %%xmm8\n"
+      "xorps %%xmm9, %%xmm9\n"
+      "xorps %%xmm10, %%xmm10\n"
+      "xorps %%xmm11, %%xmm11\n"
+      "xorps %%xmm12, %%xmm12\n"
+      "xorps %%xmm13, %%xmm13\n"
+      "xorps %%xmm14, %%xmm14\n"
+      "xorps %%xmm15, %%xmm15\n"
+      : : : "rax","rcx","rdx","r8","r9","r10","r11",
+            "xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7",
+            "xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"
+    );
+  }
 #elif defined(__i386__)
   /* INFO: In x86 (32-bit), only 32-bit GPRs and xmm0..xmm7 exist.
              GPR: eax, ecx, edx (caller-saved)
@@ -135,6 +266,12 @@
       : : : "eax","ecx","edx",
             "xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7"
     );
+  }
+
+  /* INFO: i386 cdecl passes munmap args on the stack, so all caller-saved regs can be wiped. */
+  __attribute__((always_inline))
+  static inline void registers_clear_preserve_args(void) {
+    registers_clear();
   }
 #endif
 

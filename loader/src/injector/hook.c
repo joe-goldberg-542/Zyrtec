@@ -8,14 +8,20 @@
 #include <regex.h>
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 
 #include <unistd.h>
+
+#ifndef __NR_close_range
+  #define __NR_close_range 436
+#endif
 
 #include <csoloader.h>
 #include <plti.h>
@@ -80,6 +86,8 @@ struct zygisk_context {
   uint8_t allowed_fds[MAX_FD_SIZE];
   int exempted_fds[MAX_EXEMPTED_FDS];
   size_t exempted_fds_count;
+  bool fd_snapshot_ok;
+  bool has_high_exempt_fd;
 
   pthread_mutex_t hook_info_lock;
   struct register_info register_info[MAX_REGISTER_INFO];
@@ -165,15 +173,21 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   char ns_path[PATH_MAX];
   if (!rezygiskd_update_mns(mns_state, ns_path, sizeof(ns_path))) {
     PLOGE("Failed to update mount namespace");
+    secure_zero(ns_path, sizeof(ns_path));
 
     return false;
   }
 
-  if (dry_run) return true;
+  if (dry_run) {
+    secure_zero(ns_path, sizeof(ns_path));
 
-  int updated_ns = open(ns_path, O_RDONLY);
+    return true;
+  }
+
+  int updated_ns = open(ns_path, O_RDONLY | O_CLOEXEC);
   if (updated_ns == -1) {
     PLOGE("Failed to open mount namespace [%s]", ns_path);
+    secure_zero(ns_path, sizeof(ns_path));
 
     return false;
   }
@@ -183,9 +197,10 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
   if (mns_state == Mounted) mns_state_str = "mounted";
 
   LOGD("set mount namespace to [%s] fd=[%d]: %s", ns_path, updated_ns, mns_state_str);
+  secure_zero(ns_path, sizeof(ns_path));
 
   if (setns(updated_ns, CLONE_NEWNS) == -1) {
-    PLOGE("Failed to set mount namespace [%s]", ns_path);
+    PLOGE("Failed to set mount namespace");
 
     close(updated_ns);
 
@@ -337,9 +352,16 @@ DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
 
     plti_deinit(&plti_ctx);
 
-    LOGD("unmap libzygisk.so loaded at %p with size %zu", start_addr, block_size);
+    void *addr = start_addr;
+    size_t len = block_size;
+    start_addr = NULL;
+    block_size = 0;
 
-    [[clang::musttail]] return munmap(start_addr, block_size);
+    LOGD("unmap libzygisk.so loaded at %p with size %zu", addr, len);
+
+    registers_clear_preserve_args();
+
+    [[clang::musttail]] return munmap(addr, len);
   }
 
   return res;
@@ -631,6 +653,17 @@ static struct maps_info *get_loaded_libraries(void) {
       return NULL;
     }
 
+    static const uint8_t enc_self_lib[] =
+#ifdef __LP64__
+      { 0x75, 0x03, 0x15, 0xf5, 0xef, 0xb4, 0xc9, 0xd1, 0xa0, 0xe0, 0xb1, 0x86, 0x92, 0x76, 0x7c, 0x78, 0x59, 0x18, 0x36, 0x34, 0x24, 0x12, 0x1f, 0xec, 0xe1, 0xf4, 0x83, 0xd5, 0xaf, 0xb1, 0xd6, 0xd9, 0xd5, 0x6b, 0x7d, 0x43, 0x54, 0x42, 0x2f, 0x3c, 0x11, 0x04, 0x52, 0xfa, 0xf9, 0xa3 };
+#else
+      { 0x75, 0x03, 0x15, 0xf5, 0xef, 0xb4, 0xc9, 0xd1, 0xa0, 0xe0, 0xb1, 0x86, 0x92, 0x76, 0x7c, 0x78, 0x59, 0x18, 0x36, 0x34, 0x24, 0x12, 0x1f, 0xec, 0xe1, 0xf4, 0x83, 0xd5, 0xaf, 0xb1, 0xcf, 0x81, 0x93, 0x65, 0x6e, 0x58, 0x49, 0x52, 0x3b, 0x3e, 0x4c, 0x1c, 0x13, 0x89 };
+#endif
+    char self_path[sizeof(enc_self_lib)];
+    obf_decode(self_path, enc_self_lib, sizeof(enc_self_lib));
+    char *self_path_dup = strdup(self_path);
+    secure_zero(self_path, sizeof(self_path));
+
     maps->maps = new_maps;
     maps->maps[maps->length++] = (struct map_entry) {
       .start = (uintptr_t)start_addr,
@@ -640,7 +673,7 @@ static struct maps_info *get_loaded_libraries(void) {
       .inode = self_ino,
       .perms = PROT_READ,
       .is_private = true,
-      .path = strdup("/data/adb/modules/rezygisk/lib" LP_SELECT("", "64") "/libzygisk.so")
+      .path = self_path_dup
     };
     if (!maps->maps[maps->length - 1].path) {
       LOGE("Failed to duplicate path for ReZygisk");
@@ -701,8 +734,7 @@ static void initialize_jni_hook(void) {
       struct map_entry *map = &maps->maps[i];
       if (map->path && !strstr(map->path, "/libnativehelper.so")) continue;
 
-      /* TODO: Add RTLD_NOLOAD? */
-      void *handle = dlopen(map->path, RTLD_LAZY);
+      void *handle = dlopen(map->path, RTLD_LAZY | RTLD_NOLOAD);
       if (!handle) {
         LOGE("Failed to dlopen %s: %s", map->path, dlerror());
 
@@ -932,6 +964,7 @@ static void api_exempt_fd(int fd) {
   if (g_ctx->exempted_fds_count >= MAX_EXEMPTED_FDS) return;
 
   g_ctx->exempted_fds[g_ctx->exempted_fds_count++] = fd;
+  if (fd >= MAX_FD_SIZE) g_ctx->has_high_exempt_fd = true;
 
   return;
 }
@@ -1068,38 +1101,34 @@ static bool load_modules_only(void);
 static void rz_fork_pre(struct zygisk_context *ctx) {
   /* INFO: Do our own fork before loading any 3rd party code.
               First block SIGCHLD, unblock after original fork is done.
+              Snapshot /proc/self/fd BEFORE fork() so we only touch Zygote
+              parent's atime, never the forked child's /proc/self/fd atime.
   */
   sigmask(SIG_BLOCK, SIGCHLD);
-  ctx->pid = new_fork();
-  if (ctx->pid != 0 || FLAG_GET(ctx, SKIP_FD_SANITIZATION)) return;
 
-  /* INFO: Record all open fds */
-  DIR *dir = opendir("/proc/self/fd");
-  if (!dir) {
-    PLOGE("Failed to open /proc/self/fd");
+  if (!FLAG_GET(ctx, SKIP_FD_SANITIZATION)) {
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir) {
+      PLOGE("Failed to open /proc/self/fd");
+    } else {
+      struct dirent *entry;
+      while ((entry = readdir(dir))) {
+        int fd = parse_int(entry->d_name);
+        if (fd < 0 || fd >= MAX_FD_SIZE) continue;
 
-    return;
-  }
+        ctx->allowed_fds[fd] = 1;
+      }
 
-  struct dirent *entry;
-  while ((entry = readdir(dir))) {
-    int fd = parse_int(entry->d_name);
-    if (fd == -1) continue;
+      /* INFO: The dirfd should not be allowed (and is closed before fork). */
+      int dfd = dirfd(dir);
+      if (dfd >= 0 && dfd < MAX_FD_SIZE) ctx->allowed_fds[dfd] = 0;
 
-    if (fd >= MAX_FD_SIZE) {
-      close(fd);
-
-      continue;
+      closedir(dir);
+      ctx->fd_snapshot_ok = true;
     }
-
-    ctx->allowed_fds[fd] = 1;
   }
 
-  /* INFO: The dirfd should not be allowed */
-  int dfd = dirfd(dir);
-  if (dfd >= 0 && dfd < MAX_FD_SIZE) ctx->allowed_fds[dfd] = 0;
-
-  closedir(dir);
+  ctx->pid = new_fork();
 }
 
 static void mark_fds_allowed(struct zygisk_context *ctx, JNIEnv *env, jintArray fdsArray) {
@@ -1111,9 +1140,34 @@ static void mark_fds_allowed(struct zygisk_context *ctx, JNIEnv *env, jintArray 
   for (jint i = 0; i < len; ++i) {
     int fd = arr[i];
     if (fd >= 0 && fd < MAX_FD_SIZE) ctx->allowed_fds[fd] = 1;
+    else if (fd >= MAX_FD_SIZE) ctx->has_high_exempt_fd = true;
   }
 
   (*env)->ReleaseIntArrayElements(env, fdsArray, arr, JNI_ABORT);
+}
+
+static bool close_forbidden_fds_range(const uint8_t *allowed_fds, bool has_high_exempt_fd) {
+  int fd = 0;
+  while (fd < MAX_FD_SIZE) {
+    while (fd < MAX_FD_SIZE && allowed_fds[fd]) fd++;
+    if (fd >= MAX_FD_SIZE) break;
+
+    int start = fd;
+    while (fd < MAX_FD_SIZE && !allowed_fds[fd]) fd++;
+    int end = fd - 1;
+
+    if (syscall(__NR_close_range, (unsigned int)start, (unsigned int)end, 0u) == -1) {
+      if (errno == ENOSYS || errno == EINVAL) return false;
+    }
+  }
+
+  if (!has_high_exempt_fd) {
+    if (syscall(__NR_close_range, (unsigned int)MAX_FD_SIZE, ~0u, 0u) == -1) {
+      if (errno == ENOSYS || errno == EINVAL) return false;
+    }
+  }
+
+  return true;
 }
 
 static void rz_sanitize_fds(struct zygisk_context *ctx) {
@@ -1146,9 +1200,12 @@ static void rz_sanitize_fds(struct zygisk_context *ctx) {
     }
   }
 
-  if (ctx->pid != 0) return;
+  if (ctx->pid != 0 || !ctx->fd_snapshot_ok) return;
 
-  /* INFO: Close all forbidden fds to prevent crashing */
+  /* INFO: Prefer close_range (Linux 5.9+) so the child never touches /proc/self/fd atime. */
+  if (close_forbidden_fds_range(ctx->allowed_fds, ctx->has_high_exempt_fd)) return;
+
+  /* INFO: Fallback for older kernels without close_range. */
   DIR *dir = opendir("/proc/self/fd");
   if (!dir) {
     PLOGE("Failed to open /proc/self/fd");
@@ -1160,7 +1217,12 @@ static void rz_sanitize_fds(struct zygisk_context *ctx) {
   struct dirent *entry;
   while ((entry = readdir(dir))) {
     int fd = parse_int(entry->d_name);
-    if (fd < 0 || fd >= MAX_FD_SIZE || fd == dfd || ctx->allowed_fds[fd]) continue;
+    if (fd < 0 || fd == dfd) continue;
+    if (fd >= MAX_FD_SIZE) {
+      if (!ctx->has_high_exempt_fd) close(fd);
+      continue;
+    }
+    if (ctx->allowed_fds[fd]) continue;
 
     close(fd);
 
@@ -1222,7 +1284,11 @@ static bool load_modules_only(void) {
     zygisk_modules[zygisk_module_length].dev = st.st_dev;
     zygisk_modules[zygisk_module_length].ino = st.st_ino;
 
-    void *entry = csoloader_get_symbol(&zygisk_modules[zygisk_module_length].lib, "zygisk_module_entry");
+    static const uint8_t enc_entry[] = { 0x20, 0x1e, 0x13, 0xe8, 0xfd, 0xf0, 0xf7, 0xd8, 0xad, 0xab, 0xa9, 0x85, 0x93, 0x5c, 0x75, 0x73, 0x5e, 0x45, 0x3d, 0x51 };
+    char entry_sym[sizeof(enc_entry)];
+    obf_decode(entry_sym, enc_entry, sizeof(enc_entry));
+    void *entry = csoloader_get_symbol(&zygisk_modules[zygisk_module_length].lib, entry_sym);
+    secure_zero(entry_sym, sizeof(entry_sym));
     if (!entry) {
       LOGE("Failed to find entry point in module [%s]", lib_path);
 
@@ -1332,6 +1398,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   }
 
   ctx->info_flags = rezygiskd_get_process_flags(uid);
+  bool unmount_enabled = (ctx->info_flags & PROCESS_UNMOUNT_DISABLED) == 0;
   /* INFO: To ensure we are really using a clean mount namespace, we use
               the first process it as reference for clean mount namespace,
               before it even does something, so that it will be clean yet
@@ -1341,7 +1408,8 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
              are going to execute it later, as the app will be in the
              denylist.
   */
-  if ((ctx->info_flags & PROCESS_IS_FIRST_STARTED) == PROCESS_IS_FIRST_STARTED &&
+  if (unmount_enabled &&
+      (ctx->info_flags & PROCESS_IS_FIRST_STARTED) == PROCESS_IS_FIRST_STARTED &&
       (ctx->info_flags & PROCESS_ON_DENYLIST) == 0 &&
       (ctx->info_flags & PROCESS_IS_MANAGER) == 0
   ) {
@@ -1361,7 +1429,11 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
                any other supported manager, so that, if they wish, they can recognize
                if Zygisk is enabled.
     */
-    setenv("ZYGISK_ENABLED", "1", 1);
+    static const uint8_t enc_env[] = { 0x00, 0x3e, 0x33, 0xc8, 0xdd, 0xd0, 0xf7, 0xf0, 0x8c, 0x8e, 0x9e, 0xa5, 0xb3, 0x47, 0x10 };
+    char env_name[sizeof(enc_env)];
+    obf_decode(env_name, enc_env, sizeof(enc_env));
+    setenv(env_name, "1", 1);
+    secure_zero(env_name, sizeof(env_name));
   }
 
   /* INFO: Modules only have two "start off" points from Zygisk, preSpecialize and
@@ -1380,7 +1452,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (unmount_enabled) update_mnt_ns(Clean, false);
   }
 
   /* INFO: Executed after setns to ensure a module can update the mounts of an
@@ -1396,7 +1468,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
               modules are loaded and executed, so that the modules can have
               the chance to request it.
   */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
+  if (unmount_enabled && !in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
     update_mnt_ns(Clean, false);
 }
 
@@ -1531,6 +1603,12 @@ static void rz_cleanup(struct zygisk_context *ctx) {
 
   enable_unloader = true;
   pthread_mutex_destroy(&ctx->hook_info_lock);
+
+  int saved_pid = ctx->pid;
+  secure_zero(ctx, sizeof(*ctx));
+  ctx->pid = saved_pid;
+
+  registers_clear();
 }
 
 /* INFO: PLT hook commit helper */

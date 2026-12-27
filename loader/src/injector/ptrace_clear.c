@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "logging.h"
+#include "misc.h"
 
 #include "ptrace_clear.h"
 
@@ -23,17 +24,18 @@ static bool seccomp_filters_visible() {
   }
 
   char line[256];
+  bool visible = false;
   while (fgets(line, sizeof(line), status_file)) {
     if (strncmp(line, "Seccomp_filters:", strlen("Seccomp_filters:")) != 0) continue;
 
-    fclose(status_file);
-
-    return true;
+    visible = true;
+    break;
   }
 
   fclose(status_file);
+  secure_zero(line, sizeof(line));
 
-  return false;
+  return visible;
 }
 
 void perform_ptrace_message_clear() {
@@ -44,7 +46,7 @@ void perform_ptrace_message_clear() {
     return;
   }
 
-  int rnd_fd = open("/dev/urandom", O_RDONLY);
+  int rnd_fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
   if (rnd_fd == -1) {
     PLOGE("open /dev/urandom");
 
@@ -58,6 +60,7 @@ void perform_ptrace_message_clear() {
     PLOGE("read /dev/urandom");
 
     close(rnd_fd);
+    secure_zero(args, sizeof(args));
 
     return;
   }
@@ -101,9 +104,15 @@ void perform_ptrace_message_clear() {
   if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
     PLOGE("prctl(SECCOMP)");
 
+    secure_zero(filter, sizeof(filter));
+    secure_zero(args, sizeof(args));
+
     return;
   }
 
   /* INFO: This will trigger a ptrace event, syscall will not execute due to tracee_skip_syscall */
   syscall(__NR_exit_group, args[0], args[1], args[2], args[3]);
+
+  secure_zero(filter, sizeof(filter));
+  secure_zero(args, sizeof(args));
 }
