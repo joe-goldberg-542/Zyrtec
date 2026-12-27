@@ -13,16 +13,20 @@ ifeq ($(BUILD_TYPE),release)
 				  -fvisibility=hidden -fvisibility-inlines-hidden -fno-unwind-tables \
 				  -fno-asynchronous-unwind-tables -DNDEBUG -funroll-loops -fomit-frame-pointer -fstack-protector-strong
 	TYPE_LDFLAGS = -Wl,--exclude-libs,ALL -Wl,--strip-all -flto
+	BUILD_ID_FLAG = -Wl,--build-id=none
+	SONAME_FLAG =
 else
 	TYPE_CFLAGS = -g -O0
 	TYPE_LDFLAGS =
+	BUILD_ID_FLAG = -Wl,--build-id=sha1
+	SONAME_FLAG = -Wl,-soname,libzygisk.so
 endif
 
 LOADER_CFLAGS = -std=c18 -D_GNU_SOURCE -Wall -Wextra -fno-rtti -fno-exceptions         \
 				-fno-stack-protector -fomit-frame-pointer -Wno-builtin-macro-redefined \
 				'-D__FILE__=__FILE_NAME__' -DZKSU_VERSION=\"$(ZKSU_VERSION)\" -funroll-loops -fomit-frame-pointer -fstack-protector-strong
 
-COMMON_LDFLAGS = -static-libstdc++ $(if $(filter debug,$(BUILD_TYPE)),-Wl,--build-id=sha1,-Wl,--build-id=none) \
+COMMON_LDFLAGS = -static-libstdc++ $(BUILD_ID_FLAG) \
 				 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined \
 				 -Qunused-arguments -Wl,--gc-sections
 
@@ -102,7 +106,7 @@ $(LIBCOMMON): $(COMMON_OBJS)
 
 $(LIBZYGISK): $(INJECTOR_OBJS) $(LIBCOMMON) $(PLTI_LIB) $(CSOLOADER_LIB)
 	@mkdir -p $(dir $@)
-	$(CC_ARCH) -fPIC -shared $(if $(filter debug,$(BUILD_TYPE)),-Wl,-soname,libzygisk.so,) \
+	$(CC_ARCH) -fPIC -shared $(SONAME_FLAG) \
 		$(COMMON_LDFLAGS) $(TYPE_LDFLAGS) -Wl,--wrap=free -Wl,--wrap=realloc     \
 		-Wl,--wrap=pthread_key_create -Wl,--wrap=pthread_key_delete              \
 		-Wl,--wrap=pthread_getspecific -Wl,--wrap=pthread_setspecific            \
