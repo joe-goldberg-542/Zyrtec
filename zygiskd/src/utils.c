@@ -132,7 +132,7 @@ void unix_datagram_sendto(const char *restrict path, const void *restrict buf, s
   };
   strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
 
-  int socket_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+  int socket_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
   if (socket_fd == -1) {
     LOGE("socket: %s", strerror(errno));
 
@@ -177,7 +177,7 @@ int unix_listener_from_path(const char *restrict path) {
     return -1;
   }
 
-  int socket_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  int socket_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (socket_fd == -1) {
     LOGE("socket: %s", strerror(errno));
 
@@ -666,6 +666,12 @@ bool umount_root(void) {
     if (strcmp(mount.source, source_name) == 0) should_unmount = true;
     if (strncmp(mount.target, "/data/adb/modules", strlen("/data/adb/modules")) == 0) should_unmount = true;
     if (strncmp(mount.root, "/adb/modules/", strlen("/adb/modules/")) == 0) should_unmount = true;
+    if (mount.type && strcmp(mount.type, "overlay") == 0 && mount.fs_option &&
+        (strstr(mount.fs_option, "/data/adb/modules") != NULL ||
+         strstr(mount.fs_option, "/adb/modules/") != NULL ||
+         strstr(mount.fs_option, "/data/adb/ksu") != NULL)) {
+      should_unmount = true;
+    }
 
     if (!should_unmount) continue;
 
@@ -798,7 +804,7 @@ int save_mns_fd(int pid, enum MountNamespaceState mns_state) {
   char ns_path[PATH_MAX];
   snprintf(ns_path, PATH_MAX, "/proc/%d/ns/mnt", fork_pid);
 
-  int ns_fd = open(ns_path, O_RDONLY);
+  int ns_fd = open(ns_path, O_RDONLY | O_CLOEXEC);
   if (ns_fd == -1) {
     LOGE("open: %s", strerror(errno));
 

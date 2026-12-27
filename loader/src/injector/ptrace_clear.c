@@ -44,7 +44,7 @@ void perform_ptrace_message_clear() {
     return;
   }
 
-  int rnd_fd = open("/dev/urandom", O_RDONLY);
+  int rnd_fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
   if (rnd_fd == -1) {
     PLOGE("open /dev/urandom");
 

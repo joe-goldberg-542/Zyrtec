@@ -13,7 +13,7 @@ int main(int argc, char *argv[]) {
   if (argc > 1) {
     if (strcmp(argv[1], "companion") == 0) {
       if (argc < 3) {
-        LOGI("Usage: zygiskd companion <fd>");
+        printf("Usage: zygiskd companion <fd>\n");
 
         return 1;
       }
@@ -25,7 +25,7 @@ int main(int argc, char *argv[]) {
     }
 
     else if (strcmp(argv[1], "version") == 0) {
-      LOGI("ReZygisk Daemon %s", ZKSU_VERSION);
+      printf("ReZygisk Daemon %s\n", ZKSU_VERSION);
 
       return 0;
     }
@@ -39,13 +39,13 @@ int main(int argc, char *argv[]) {
       char impl_name[LONGEST_ROOT_IMPL_NAME];
       stringify_root_impl_name(impl_name);
 
-      LOGI("Root implementation: %s", impl_name);
+      printf("Root implementation: %s\n", impl_name);
 
       return 0;
     }
 
     else {
-      LOGI("Usage: zygiskd [companion|version|root]");
+      printf("Usage: zygiskd [companion|version|root]\n");
 
       return 0;
     }

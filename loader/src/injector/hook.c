@@ -171,7 +171,7 @@ static bool update_mnt_ns(enum mount_namespace_state mns_state, bool dry_run) {
 
   if (dry_run) return true;
 
-  int updated_ns = open(ns_path, O_RDONLY);
+  int updated_ns = open(ns_path, O_RDONLY | O_CLOEXEC);
   if (updated_ns == -1) {
     PLOGE("Failed to open mount namespace [%s]", ns_path);
 
@@ -337,9 +337,16 @@ DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
 
     plti_deinit(&plti_ctx);
 
-    LOGD("unmap libzygisk.so loaded at %p with size %zu", start_addr, block_size);
+    void *addr = start_addr;
+    size_t len = block_size;
+    start_addr = NULL;
+    block_size = 0;
 
-    [[clang::musttail]] return munmap(start_addr, block_size);
+    LOGD("unmap libzygisk.so loaded at %p with size %zu", addr, len);
+
+    registers_clear_preserve_args();
+
+    [[clang::musttail]] return munmap(addr, len);
   }
 
   return res;
@@ -1531,6 +1538,13 @@ static void rz_cleanup(struct zygisk_context *ctx) {
 
   enable_unloader = true;
   pthread_mutex_destroy(&ctx->hook_info_lock);
+
+  int saved_pid = ctx->pid;
+  memset(ctx, 0, sizeof(*ctx));
+  __asm__ volatile("" : : "r"(ctx) : "memory");
+  ctx->pid = saved_pid;
+
+  registers_clear();
 }
 
 /* INFO: PLT hook commit helper */
