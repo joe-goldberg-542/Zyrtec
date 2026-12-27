@@ -150,6 +150,7 @@ size_t zygisk_module_length = 0;
 static bool should_unmap_zygisk = false;
 static bool enable_unloader = false;
 static bool strdup_hooked = false;
+static bool can_hook_jni = false;
 
 /* INFO: Helper function to add to PLT hook list */
 static bool plt_hook_list_add(const char *lib_path, const char *symbol, void *new_func, void **backup) {
@@ -502,7 +503,6 @@ static void stash_art_page(uintptr_t addr) {
   jni_hook_list[jni_hook_list_count++] = (struct jni_hook_entry){ .orig = page, .backup = (uintptr_t)backup };
 }
 
-static bool can_hook_jni = false;
 static jint MODIFIER_NATIVE = 0;
 static jmethodID member_getModifiers = NULL;
 
