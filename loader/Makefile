@@ -104,6 +104,8 @@ $(LIBZYGISK): $(INJECTOR_OBJS) $(LIBCOMMON) $(PLTI_LIB) $(CSOLOADER_LIB)
 	@mkdir -p $(dir $@)
 	$(CC_ARCH) -fPIC -shared $(if $(filter debug,$(BUILD_TYPE)),-Wl,-soname,libzygisk.so,) \
 		$(COMMON_LDFLAGS) $(TYPE_LDFLAGS) -Wl,--wrap=free -Wl,--wrap=realloc     \
+		-Wl,--wrap=pthread_key_create -Wl,--wrap=pthread_key_delete              \
+		-Wl,--wrap=pthread_getspecific -Wl,--wrap=pthread_setspecific            \
 		-nostartfiles $(INJECTOR_OBJS) $(LIBCOMMON) $(PLTI_LIB) $(CSOLOADER_LIB) \
 		-llog -lm -o $@
 

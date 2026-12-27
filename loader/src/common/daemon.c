@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include <limits.h>
 #include <linux/un.h>
 #include <sys/socket.h>
 
@@ -15,25 +16,27 @@
 #define SOCKET_FILE_NAME LP_SELECT("cp32", "cp64") ".sock"
 
 static int rezygiskd_connect(uint8_t retry) {
+  static const uint8_t enc_sock[] =
+#ifdef __LP64__
+    { 0x75, 0x03, 0x15, 0xf5, 0xef, 0xb4, 0xc9, 0xd1, 0xa0, 0xe0, 0xae, 0x8c, 0x8c, 0x7a, 0x77, 0x74, 0x59, 0x5c, 0x6b, 0x32, 0x2e, 0x5d, 0x4c, 0xab, 0xe1, 0xf0, 0xcf, 0xd2, 0xc6 };
+#else
+    { 0x75, 0x03, 0x15, 0xf5, 0xef, 0xb4, 0xc9, 0xd1, 0xa0, 0xe0, 0xae, 0x8c, 0x8c, 0x7a, 0x77, 0x74, 0x59, 0x5c, 0x6b, 0x32, 0x2e, 0x58, 0x4a, 0xab, 0xe1, 0xf0, 0xcf, 0xd2, 0xc6 };
+#endif
+
   struct sockaddr_un addr = {
     .sun_family = AF_UNIX,
     .sun_path = { 0 }
   };
-  /*
-    INFO: Application must assume that sun_path can hold _POSIX_PATH_MAX characters.
+  obf_decode(addr.sun_path, enc_sock, sizeof(enc_sock));
 
-    Sources:
-     - https://pubs.opengroup.org/onlinepubs/009696699/basedefs/sys/un.h.html
-  */
-  strcpy(addr.sun_path, TMP_PATH "/" SOCKET_FILE_NAME);
-
+  int out_fd = -1;
   retry++;
   while (--retry) {
     int fd = socket(PF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd == -1) {
       PLOGE("socket");
 
-      return -1;
+      break;
     }
 
     int ret = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
@@ -42,7 +45,7 @@ static int rezygiskd_connect(uint8_t retry) {
 
       close(fd);
 
-      if (retry == 1) return -1;
+      if (retry == 1) break;
 
       sleep(1);
 
@@ -50,10 +53,13 @@ static int rezygiskd_connect(uint8_t retry) {
       continue;
     }
 
-    return fd;
+    out_fd = fd;
+    break;
   }
 
-  return -1;
+  secure_zero(&addr, sizeof(addr));
+
+  return out_fd;
 }
 
 /* TODO: We should unify all of those */
@@ -196,10 +202,14 @@ void rezygiskd_get_info(struct rezygisk_info *info) {
     }
 
     fclose(module_prop);
+    secure_zero(line, sizeof(line));
+    secure_zero(module_path, sizeof(module_path));
 
     continue;
 
     info_cleanup:
+      secure_zero(line, sizeof(line));
+      secure_zero(module_path, sizeof(module_path));
       info->modules.modules_count = i;
       free_rezygisk_info(info);
 
