@@ -149,6 +149,7 @@ size_t zygisk_module_length = 0;
 
 static bool should_unmap_zygisk = false;
 static bool enable_unloader = false;
+static bool strdup_hooked = false;
 
 /* INFO: Helper function to add to PLT hook list */
 static bool plt_hook_list_add(const char *lib_path, const char *symbol, void *new_func, void **backup) {
@@ -260,6 +261,7 @@ struct FileDescriptorInfo {
      - https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/core/jni/com_android_internal_os_Zygote.cpp#2329
 */
 DCL_HOOK_FUNC(void, _ZNK18FileDescriptorInfo14ReopenOrDetach, void *_this, void *fail_fn) {
+  int saved_errno = errno;
   const int fd = *(const int *)((uintptr_t)_this + offsetof(struct FileDescriptorInfo, fd));
   const void *file_path_std_string = (const void *)((uintptr_t)_this + offsetof(struct FileDescriptorInfo, file_path_storage));
   const char *file_path = read_std_string(file_path_std_string);
@@ -275,16 +277,19 @@ DCL_HOOK_FUNC(void, _ZNK18FileDescriptorInfo14ReopenOrDetach, void *_this, void 
     LOGD("Failed to open file %s, detaching it", file_path);
 
     close(fd);
+    errno = saved_errno;
 
     return;
   }
 
   bypass_fd_check:
+    errno = saved_errno;
     old__ZNK18FileDescriptorInfo14ReopenOrDetach(_this, fail_fn);
 }
 
 /* INFO: Android 18 split ReopenOrDetach into ReopenFile (skips O_PATH) and DetachSocket. */
 DCL_HOOK_FUNC(void, _ZNK18FileDescriptorInfo10ReopenFile, void *_this, void *fail_fn) {
+  int saved_errno = errno;
   const int fd = *(const int *)((uintptr_t)_this + offsetof(struct FileDescriptorInfo, fd));
   const void *file_path_std_string = (const void *)((uintptr_t)_this + offsetof(struct FileDescriptorInfo, file_path_storage));
   const char *file_path = read_std_string(file_path_std_string);
@@ -300,11 +305,13 @@ DCL_HOOK_FUNC(void, _ZNK18FileDescriptorInfo10ReopenFile, void *_this, void *fai
     LOGD("Failed to open file %s, detaching it", file_path);
 
     close(fd);
+    errno = saved_errno;
 
     return;
   }
 
   bypass_fd_check:
+    errno = saved_errno;
     old__ZNK18FileDescriptorInfo10ReopenFile(_this, fail_fn);
 }
 
@@ -320,12 +327,19 @@ static void unhook_functions(void);
 */
 DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
   int res = old_pthread_attr_setstacksize((pthread_attr_t *)target, size);
+  int saved_errno = errno;
   LOGV("Call pthread_attr_setstacksize in [tid, pid]: %d, %d", gettid(), getpid());
 
-  if (!enable_unloader) return res;
+  if (!enable_unloader) {
+    errno = saved_errno;
+    return res;
+  }
 
   /* INFO: Only perform unloading on the main thread */
-  if (gettid() != getpid()) return res;
+  if (gettid() != getpid()) {
+    errno = saved_errno;
+    return res;
+  }
 
   if (should_unmap_zygisk) {
     unhook_functions();
@@ -342,6 +356,7 @@ DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
 
       plti_deinit(&plti_ctx);
 
+      errno = saved_errno;
       return res;
     }
 
@@ -359,24 +374,38 @@ DCL_HOOK_FUNC(int, pthread_attr_setstacksize, void *target, size_t size) {
 
     LOGD("unmap libzygisk.so loaded at %p with size %zu", addr, len);
 
+    errno = saved_errno;
     registers_clear_preserve_args();
 
     [[clang::musttail]] return munmap(addr, len);
   }
 
+  errno = saved_errno;
   return res;
 }
 
 static void initialize_jni_hook(void);
 
 DCL_HOOK_FUNC(char *, strdup, const char *str) {
-  if (strcmp(str, "com.android.internal.os.ZygoteInit") == 0) {
+  char *(*orig_strdup)(const char *) = old_strdup;
+
+  if (str && !can_hook_jni && strcmp(str, "com.android.internal.os.ZygoteInit") == 0) {
+    int saved_errno = errno;
     LOGV("strdup %s", str);
 
     initialize_jni_hook();
+
+    if (can_hook_jni && strdup_hooked) {
+      if (plti_remove_hook(&plti_ctx, "libandroid_runtime.so", "strdup", (void **)&old_strdup)) {
+        strdup_hooked = false;
+        LOGD("Unregistered plt_hook for symbol \"strdup\" in library \"libandroid_runtime.so\"");
+      }
+    }
+
+    errno = saved_errno;
   }
 
-  return old_strdup(str);
+  return orig_strdup(str);
 }
 
 static void hook_unloader(void);
@@ -394,7 +423,9 @@ static void hook_unloader(void);
    - https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/jni/AndroidRuntime.cpp#L791
 */
 DCL_HOOK_FUNC(int, property_get, const char *key, char *value, const char *default_value) {
+  int saved_errno = errno;
   hook_unloader();
+  errno = saved_errno;
 
   return old_property_get(key, value, default_value);
 }
@@ -726,6 +757,7 @@ static void initialize_jni_hook(void) {
     struct maps_info *maps = get_loaded_libraries();
     if (!maps) {
       LOGE("Failed to get loaded libraries for plt_hook_register_v4");
+      (void)dlerror();
 
       return;
     }
@@ -737,6 +769,7 @@ static void initialize_jni_hook(void) {
       void *handle = dlopen(map->path, RTLD_LAZY | RTLD_NOLOAD);
       if (!handle) {
         LOGE("Failed to dlopen %s: %s", map->path, dlerror());
+        (void)dlerror();
 
         break;
       }
@@ -751,9 +784,12 @@ static void initialize_jni_hook(void) {
 
     if (!get_created_java_vms) {
       LOGE("Failed to find JNI_GetCreatedJavaVMs");
+      (void)dlerror();
 
       return;
     }
+
+    (void)dlerror();
   }
 
   JavaVM *vm = NULL;
@@ -1107,6 +1143,7 @@ static void rz_fork_pre(struct zygisk_context *ctx) {
   sigmask(SIG_BLOCK, SIGCHLD);
 
   if (!FLAG_GET(ctx, SKIP_FD_SANITIZATION)) {
+    int saved_errno = errno;
     DIR *dir = opendir("/proc/self/fd");
     if (!dir) {
       PLOGE("Failed to open /proc/self/fd");
@@ -1126,6 +1163,7 @@ static void rz_fork_pre(struct zygisk_context *ctx) {
       closedir(dir);
       ctx->fd_snapshot_ok = true;
     }
+    errno = saved_errno;
   }
 
   ctx->pid = new_fork();
@@ -1173,6 +1211,8 @@ static bool close_forbidden_fds_range(const uint8_t *allowed_fds, bool has_high_
 static void rz_sanitize_fds(struct zygisk_context *ctx) {
   if (FLAG_GET(ctx, SKIP_FD_SANITIZATION)) return;
 
+  int saved_errno = errno;
+
   if (FLAG_GET(ctx, APP_FORK_AND_SPECIALIZE)) {
     jintArray fdsToIgnore = ctx->args.app->fds_to_ignore ? *ctx->args.app->fds_to_ignore : NULL;
     mark_fds_allowed(ctx, ctx->env, fdsToIgnore);
@@ -1200,15 +1240,22 @@ static void rz_sanitize_fds(struct zygisk_context *ctx) {
     }
   }
 
-  if (ctx->pid != 0 || !ctx->fd_snapshot_ok) return;
+  if (ctx->pid != 0 || !ctx->fd_snapshot_ok) {
+    errno = saved_errno;
+    return;
+  }
 
   /* INFO: Prefer close_range (Linux 5.9+) so the child never touches /proc/self/fd atime. */
-  if (close_forbidden_fds_range(ctx->allowed_fds, ctx->has_high_exempt_fd)) return;
+  if (close_forbidden_fds_range(ctx->allowed_fds, ctx->has_high_exempt_fd)) {
+    errno = saved_errno;
+    return;
+  }
 
   /* INFO: Fallback for older kernels without close_range. */
   DIR *dir = opendir("/proc/self/fd");
   if (!dir) {
     PLOGE("Failed to open /proc/self/fd");
+    errno = saved_errno;
 
     return;
   }
@@ -1230,6 +1277,7 @@ static void rz_sanitize_fds(struct zygisk_context *ctx) {
   }
 
   closedir(dir);
+  errno = saved_errno;
 }
 
 static void rz_fork_post(struct zygisk_context *ctx __attribute__((unused))) {
@@ -1552,6 +1600,8 @@ static void rz_cleanup(struct zygisk_context *ctx) {
 
   if (!is_zygote_child(ctx)) return;
 
+  int saved_errno = errno;
+
   should_unmap_zygisk = true;
 
   /* INFO: Restore all ART pages that were stashed by ReZygisk before restoring the JNI hooks. */
@@ -1598,7 +1648,7 @@ static void rz_cleanup(struct zygisk_context *ctx) {
 
   /* INFO: Strip out all API function pointers */
   for (size_t i = 0; i < zygisk_module_length; i++) {
-    memset(&zygisk_modules[i], 0, sizeof(zygisk_modules[i]));
+    secure_zero(&zygisk_modules[i], sizeof(zygisk_modules[i]));
   }
 
   enable_unloader = true;
@@ -1608,6 +1658,7 @@ static void rz_cleanup(struct zygisk_context *ctx) {
   secure_zero(ctx, sizeof(*ctx));
   ctx->pid = saved_pid;
 
+  errno = saved_errno;
   registers_clear();
 }
 
@@ -1657,7 +1708,7 @@ void hook_functions(void) {
   plti_add_lib(&plti_ctx, "libandroid_runtime.so");
 
   PLT_HOOK_REGISTER("libandroid_runtime.so", fork, false);
-  PLT_HOOK_REGISTER("libandroid_runtime.so", strdup, false);
+  strdup_hooked = PLT_HOOK_REGISTER("libandroid_runtime.so", strdup, false);
   PLT_HOOK_REGISTER("libandroid_runtime.so", property_get, false);
 
   if (!PLT_HOOK_REGISTER("libandroid_runtime.so", _ZNK18FileDescriptorInfo14ReopenOrDetach, true))
@@ -1685,7 +1736,8 @@ static void hook_unloader(void) {
 
 static void unhook_functions(void) {
   PLT_HOOK_UNREGISTER("libandroid_runtime.so", fork, false);
-  PLT_HOOK_UNREGISTER("libandroid_runtime.so", strdup, false);
+  if (strdup_hooked)
+    PLT_HOOK_UNREGISTER("libandroid_runtime.so", strdup, false);
   if (old__ZNK18FileDescriptorInfo14ReopenOrDetach)
     PLT_HOOK_UNREGISTER("libandroid_runtime.so", _ZNK18FileDescriptorInfo14ReopenOrDetach, true);
   else if (old__ZNK18FileDescriptorInfo10ReopenFile)
