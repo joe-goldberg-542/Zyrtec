@@ -263,7 +263,7 @@ static int spawn_companion(char *restrict argv[], char *restrict name, int lib_f
   }
 
   char process_name[256];
-  snprintf(process_name, sizeof(process_name), "%s-%s", nice_name, name);
+  snprintf(process_name, sizeof(process_name), "%s", nice_name);
 
   char companion_fd_str[32];
   snprintf(companion_fd_str, sizeof(companion_fd_str), "%d", companion_fd);
@@ -411,6 +411,9 @@ void zygiskd_start(char *restrict argv[]) {
         }
 
 				flags |= PROCESS_ROOT_IS_KSU;
+        if (access("/data/adb/brezygisk/unmount", F_OK) != 0) {
+          flags |= PROCESS_UNMOUNT_DISABLED;
+        }
 
         ret = write_uint32_t(client_fd, flags);
         ASSURE_SIZE_WRITE("GetProcessFlags", "flags", ret, sizeof(flags), break);

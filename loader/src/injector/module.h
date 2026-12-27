@@ -19,9 +19,10 @@ enum rezygiskd_flags : uint32_t {
 
   PROCESS_IS_MANAGER = (1u << 27),
   PROCESS_ROOT_IS_KSU = (1u << 29),
+  PROCESS_UNMOUNT_DISABLED = (1u << 30),
   PROCESS_IS_FIRST_STARTED = (1u << 31),
 
-  PRIVATE_MASK = PROCESS_IS_FIRST_STARTED
+  PRIVATE_MASK = PROCESS_IS_FIRST_STARTED | PROCESS_UNMOUNT_DISABLED
 };
 
 struct app_specialize_args_v1 {

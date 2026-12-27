@@ -15,11 +15,13 @@ ifeq ($(BUILD_TYPE),release)
 	TYPE_LDFLAGS = -Wl,--exclude-libs,ALL -Wl,--strip-all -flto
 	BUILD_ID_FLAG = -Wl,--build-id=none
 	SONAME_FLAG =
+	LOG_LIB =
 else
 	TYPE_CFLAGS = -g -O0
 	TYPE_LDFLAGS =
 	BUILD_ID_FLAG = -Wl,--build-id=sha1
 	SONAME_FLAG = -Wl,-soname,libzygisk.so
+	LOG_LIB = -llog
 endif
 
 LOADER_CFLAGS = -std=c18 -D_GNU_SOURCE -Wall -Wextra -fno-rtti -fno-exceptions         \
@@ -111,12 +113,12 @@ $(LIBZYGISK): $(INJECTOR_OBJS) $(LIBCOMMON) $(PLTI_LIB) $(CSOLOADER_LIB)
 		-Wl,--wrap=pthread_key_create -Wl,--wrap=pthread_key_delete              \
 		-Wl,--wrap=pthread_getspecific -Wl,--wrap=pthread_setspecific            \
 		-nostartfiles $(INJECTOR_OBJS) $(LIBCOMMON) $(PLTI_LIB) $(CSOLOADER_LIB) \
-		-llog -lm -o $@
+		$(LOG_LIB) -lm -o $@
 
 $(LIBPTRACE): $(PTRACER_OBJS) $(LIBCOMMON)
 	@mkdir -p $(dir $@)
 	$(CC_ARCH) $(COMMON_LDFLAGS) $(TYPE_LDFLAGS) \
-		$(PTRACER_OBJS) $(LIBCOMMON) -llog -lm -o $@
+		$(PTRACER_OBJS) $(LIBCOMMON) $(LOG_LIB) -lm -o $@
 
 $(LIBZYGISK_STRIPPED): $(LIBZYGISK)
 	@mkdir -p $(dir $@)

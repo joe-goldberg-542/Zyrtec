@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -196,6 +197,8 @@ int unix_listener_from_path(const char *restrict path) {
 
     return -1;
   }
+
+  chmod(path, 0600);
 
   if (listen(socket_fd, 2) == -1) {
     LOGE("listen: %s", strerror(errno));

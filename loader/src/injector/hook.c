@@ -1284,7 +1284,11 @@ static bool load_modules_only(void) {
     zygisk_modules[zygisk_module_length].dev = st.st_dev;
     zygisk_modules[zygisk_module_length].ino = st.st_ino;
 
-    void *entry = csoloader_get_symbol(&zygisk_modules[zygisk_module_length].lib, "zygisk_module_entry");
+    static const uint8_t enc_entry[] = { 0x20, 0x1e, 0x13, 0xe8, 0xfd, 0xf0, 0xf7, 0xd8, 0xad, 0xab, 0xa9, 0x85, 0x93, 0x5c, 0x75, 0x73, 0x5e, 0x45, 0x3d, 0x51 };
+    char entry_sym[sizeof(enc_entry)];
+    obf_decode(entry_sym, enc_entry, sizeof(enc_entry));
+    void *entry = csoloader_get_symbol(&zygisk_modules[zygisk_module_length].lib, entry_sym);
+    secure_zero(entry_sym, sizeof(entry_sym));
     if (!entry) {
       LOGE("Failed to find entry point in module [%s]", lib_path);
 
@@ -1394,6 +1398,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   }
 
   ctx->info_flags = rezygiskd_get_process_flags(uid);
+  bool unmount_enabled = (ctx->info_flags & PROCESS_UNMOUNT_DISABLED) == 0;
   /* INFO: To ensure we are really using a clean mount namespace, we use
               the first process it as reference for clean mount namespace,
               before it even does something, so that it will be clean yet
@@ -1403,7 +1408,8 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
              are going to execute it later, as the app will be in the
              denylist.
   */
-  if ((ctx->info_flags & PROCESS_IS_FIRST_STARTED) == PROCESS_IS_FIRST_STARTED &&
+  if (unmount_enabled &&
+      (ctx->info_flags & PROCESS_IS_FIRST_STARTED) == PROCESS_IS_FIRST_STARTED &&
       (ctx->info_flags & PROCESS_ON_DENYLIST) == 0 &&
       (ctx->info_flags & PROCESS_IS_MANAGER) == 0
   ) {
@@ -1446,7 +1452,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
   bool in_denylist = (ctx->info_flags & PROCESS_ON_DENYLIST) == PROCESS_ON_DENYLIST;
   if (in_denylist) {
     FLAG_SET(ctx, DO_REVERT_UNMOUNT);
-    update_mnt_ns(Clean, false);
+    if (unmount_enabled) update_mnt_ns(Clean, false);
   }
 
   /* INFO: Executed after setns to ensure a module can update the mounts of an
@@ -1462,7 +1468,7 @@ static void rz_app_specialize_pre(struct zygisk_context *ctx) {
               modules are loaded and executed, so that the modules can have
               the chance to request it.
   */
-  if (!in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
+  if (unmount_enabled && !in_denylist && FLAG_GET(ctx, DO_REVERT_UNMOUNT))
     update_mnt_ns(Clean, false);
 }
 

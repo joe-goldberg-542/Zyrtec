@@ -13,9 +13,11 @@ ifeq ($(BUILD_TYPE),release)
 				  -fno-unwind-tables -fno-asynchronous-unwind-tables \
 				  -funroll-loops -fomit-frame-pointer -fstack-protector-strong
 	TYPE_LDFLAGS = -Wl,--strip-all -Wl,--exclude-libs,ALL -Wl,--gc-sections -flto
+	LOG_LIB =
 else
 	TYPE_CFLAGS = -g -O0 -DDEBUG
 	TYPE_LDFLAGS =
+	LOG_LIB = -llog
 endif
 
 ZYGISKD_CFLAGS = -D_GNU_SOURCE -std=c99 -Wpedantic -Wall -Wextra -Werror  \
@@ -57,4 +59,4 @@ $(OBJ_DIR)/%.o: src/%.c
 
 $(BIN): $(OBJS)
 	@mkdir -p $(dir $@)
-	$(CC_ARCH) $(TYPE_LDFLAGS) $(OBJS) -llog -o $@
+	$(CC_ARCH) $(TYPE_LDFLAGS) $(OBJS) $(LOG_LIB) -o $@

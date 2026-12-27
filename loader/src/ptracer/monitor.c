@@ -9,6 +9,7 @@
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 
@@ -158,6 +159,8 @@ bool rezygiskd_listener_init() {
 
     return false;
   }
+
+  chmod(addr.sun_path, 0600);
 
   return true;
 }
@@ -875,6 +878,8 @@ static bool update_status(const char *message) {
 
       return false;
     }
+
+    fchmod(fileno(json), 0600);
 
     fprintf(json, "{\n");
     fprintf(json, "  \"root\": \"%s\",\n", environment_information64.root_impl ? environment_information64.root_impl : environment_information32.root_impl);

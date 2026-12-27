@@ -27,6 +27,7 @@ enum ProcessFlags: uint32_t {
   PROCESS_ON_DENYLIST = (1u << 1),
   PROCESS_IS_MANAGER = (1u << 27),
   PROCESS_ROOT_IS_KSU = (1u << 29),
+  PROCESS_UNMOUNT_DISABLED = (1u << 30),
   PROCESS_IS_FIRST_STARTED = (1u << 31)
 };
 
