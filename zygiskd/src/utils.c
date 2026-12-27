@@ -54,7 +54,7 @@ void get_property(const char *restrict name, char *restrict output) {
 }
 
 void set_socket_create_context(const char *restrict context) {
-  FILE *sockcreate = fopen("/proc/thread-self/attr/sockcreate", "w");
+  FILE *sockcreate = fopen("/proc/thread-self/attr/sockcreate", "we");
   if (sockcreate == NULL) {
     LOGE("Failed to open sockcreate with %d: %s. Retrying with tid.", errno, strerror(errno));
 
@@ -78,7 +78,7 @@ void set_socket_create_context(const char *restrict context) {
     char path[PATH_MAX];
     snprintf(path, PATH_MAX, "/proc/self/task/%d/attr/sockcreate", gettid());
 
-    sockcreate = fopen(path, "w");
+    sockcreate = fopen(path, "we");
     if (sockcreate == NULL) {
       LOGE("Failed to open tid sockcreate with %d: %s", errno, strerror(errno));
 
@@ -88,6 +88,8 @@ void set_socket_create_context(const char *restrict context) {
     if (fwrite(context, 1, strlen(context), sockcreate) != strlen(context)) {
       LOGE("Failed to write to tid sockcreate with %d: %s", errno, strerror(errno));
 
+      fclose(sockcreate);
+
       return;
     }
 
@@ -95,7 +97,7 @@ void set_socket_create_context(const char *restrict context) {
 }
 
 static bool get_current_attr(char *restrict output, size_t size) {
-  FILE *current = fopen("/proc/self/attr/current", "r");
+  FILE *current = fopen("/proc/self/attr/current", "re");
   if (current == NULL) {
     LOGE("fopen: %s", strerror(errno));
 
@@ -360,8 +362,8 @@ bool exec_command(char *restrict buf, size_t len, const char *restrict file, con
   int link[2];
   pid_t pid;
 
-  if (pipe(link) == -1) {
-    LOGE("pipe: %s", strerror(errno));
+  if (pipe2(link, O_CLOEXEC) == -1) {
+    LOGE("pipe2: %s", strerror(errno));
 
     return false;
   }
@@ -425,8 +427,8 @@ int non_blocking_execv(const char *restrict file, char *const argv[]) {
   int link[2];
   pid_t pid;
 
-  if (pipe(link) == -1) {
-    LOGE("pipe: %s", strerror(errno));
+  if (pipe2(link, O_CLOEXEC) == -1) {
+    LOGE("pipe2: %s", strerror(errno));
 
     return -1;
   }
@@ -510,7 +512,7 @@ bool parse_mountinfo(const char *restrict pid, struct mountinfos *restrict mount
   char path[PATH_MAX];
   snprintf(path, PATH_MAX, "/proc/%s/mountinfo", pid);
 
-  FILE *mountinfo = fopen(path, "r");
+  FILE *mountinfo = fopen(path, "re");
   if (mountinfo == NULL) {
     LOGE("fopen: %s", strerror(errno));
 
@@ -721,7 +723,7 @@ int save_mns_fd(int pid, enum MountNamespaceState mns_state) {
   if (mns_state == Mounted && mounted_namespace_fd != -1) return mounted_namespace_fd;
 
   int sockets[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == -1) {
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == -1) {
     LOGE("socketpair: %s", strerror(errno));
 
     return -1;

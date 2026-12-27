@@ -16,7 +16,7 @@
 #include "ptrace_clear.h"
 
 static bool seccomp_filters_visible() {
-  FILE *status_file = fopen("/proc/self/status", "r");
+  FILE *status_file = fopen("/proc/self/status", "re");
   if (!status_file) {
     PLOGE("open /proc/self/status");
 

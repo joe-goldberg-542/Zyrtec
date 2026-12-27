@@ -76,9 +76,9 @@ bool monitor_events_running = true;
 typedef void (*monitor_event_callback_t)();
 
 bool monitor_events_init() {
-  monitor_epoll_fd = epoll_create(1);
+  monitor_epoll_fd = epoll_create1(EPOLL_CLOEXEC);
   if (monitor_epoll_fd == -1) {
-    PLOGE("epoll_create");
+    PLOGE("epoll_create1");
 
     return false;
   }
@@ -849,7 +849,7 @@ static char post_section[1024];
   }
 
 static bool update_status(const char *message) {
-  FILE *prop = fopen("/data/adb/modules/rezygisk/module.prop", "w");
+  FILE *prop = fopen("/data/adb/modules/rezygisk/module.prop", "we");
   if (prop == NULL) {
     PLOGE("failed to open prop");
 
@@ -872,7 +872,7 @@ static bool update_status(const char *message) {
   fclose(prop);
 
   if (environment_information64.root_impl || environment_information32.root_impl) {
-    FILE *json = fopen("/data/adb/rezygisk/state.json", "w");
+    FILE *json = fopen("/data/adb/rezygisk/state.json", "we");
     if (json == NULL) {
       PLOGE("failed to open state.json");
 
@@ -958,7 +958,7 @@ static bool update_status(const char *message) {
 }
 
 static bool prepare_environment() {
-  FILE *orig_prop = fopen("/data/adb/modules/rezygisk/module.prop", "r");
+  FILE *orig_prop = fopen("/data/adb/modules/rezygisk/module.prop", "re");
   if (orig_prop == NULL) {
     PLOGE("failed to open orig prop");
 

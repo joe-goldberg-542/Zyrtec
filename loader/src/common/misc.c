@@ -53,7 +53,7 @@ struct maps_info *parse_maps(const char *pid) {
   char path[(sizeof("/proc//maps") - 1) + 10 + 1];
   snprintf(path, sizeof(path), "/proc/%s/maps", pid);
 
-  FILE *fp = fopen(path, "r");
+  FILE *fp = fopen(path, "re");
   if (!fp) {
     PLOGE("Failed to open %s", path);
 

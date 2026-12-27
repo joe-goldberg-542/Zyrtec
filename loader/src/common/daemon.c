@@ -159,7 +159,7 @@ void rezygiskd_get_info(struct rezygisk_info *info) {
 
     free(module_name);
 
-    FILE *module_prop = fopen(module_path, "r");
+    FILE *module_prop = fopen(module_path, "re");
     if (!module_prop) {
       PLOGE("failed to open module prop file %s", module_path);
 
